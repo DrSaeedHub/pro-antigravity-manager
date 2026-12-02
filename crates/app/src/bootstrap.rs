@@ -162,6 +162,7 @@ pub fn preview_parts(root: &std::path::Path) -> Parts {
         quota_settings: QuotaSettings {
             token_url: "http://127.0.0.1:9/token".into(),
             api_base: "http://127.0.0.1:9/v1internal:".into(),
+            gemini_base: None,
             ..QuotaSettings::default()
         },
         update_settings: UpdateSettings {

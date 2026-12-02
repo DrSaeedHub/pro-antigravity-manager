@@ -318,10 +318,12 @@ The first start has nothing to show, and says what to do next:
 using the installed-app sign-in client that ships inside Antigravity: the switcher finds it by
 scanning Antigravity's language server and caches it, because Google issues it to Antigravity, not
 to this tool. Quota comes from `daily-cloudcode-pa.googleapis.com`, the server Antigravity itself
-uses (`loadCodeAssist`, `retrieveUserQuotaSummary`, `fetchAvailableModels`). The requests name the
-installed Antigravity's version, `antigravity/2.35.1 windows/amd64`, followed by
-`antigravity-account-switcher/<version>`: Google sends the Gemini group only to recent Antigravity
-versions. Each request may take 25 seconds, and a refused access token is renewed and retried once. Updates come from
+uses (`loadCodeAssist`, `retrieveUserQuotaSummary`, `fetchAvailableModels`). When that server's
+quota summary leaves out the Gemini group, as it has since Antigravity 2.37, the Gemini limits come
+from Google's main server, `cloudcode-pa.googleapis.com` (`retrieveUserQuotaSummary`, the Gemini
+group only), as they do in Antigravity. The requests name the installed Antigravity's version, such
+as `antigravity/2.37.0 windows/amd64`, followed by `antigravity-account-switcher/<version>`: Google
+sends the Gemini group only to recent Antigravity versions. Each request may take 25 seconds, and a refused access token is renewed and retried once. Updates come from
 `github.com/DrSaeedHub/pro-antigravity-manager/releases` (and the GitHub download host it redirects
 to), over HTTPS only. Everything goes through the Windows proxy settings: the manual proxy and its
 bypass list, a PAC script, or automatic detection, remembered per host for 5 minutes. Nothing else

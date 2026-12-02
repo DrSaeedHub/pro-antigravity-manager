@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.3.1
+
+- The Gemini limits are back. Since Antigravity 2.37, the server the app reads quota from
+  (`daily-cloudcode-pa`) answers with the Claude and GPT group alone, so cards showed Gemini's
+  weekly limit as "—" and the details had no Gemini group. Antigravity now shows the Gemini group
+  from Google's main server (`cloudcode-pa`), and so does the app: when the first answer has no
+  Gemini group, it asks the main server for that group alone. The Claude and GPT numbers still
+  come from the first server. If the main server does not answer, the card shows what it can, as
+  before.
+
 ## 1.3.0
 
 A full pass over the interface.

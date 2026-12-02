@@ -42,6 +42,7 @@ impl Rig {
         let settings = QuotaSettings {
             token_url: format!("{}/token", server.uri()),
             api_base: format!("{}/v1internal:", server.uri()),
+            gemini_base: Some(format!("{}/main/v1internal:", server.uri())),
             ..QuotaSettings::default()
         };
         let http = settings.http_client(Arc::new(NoProxy)).unwrap();
@@ -152,6 +153,41 @@ impl Rig {
         .await;
     }
 
+    /// The main server's quota summary, answered `times` times.
+    async fn main_summary(&self, bearer: &str, status: u16, body: Value, times: u64) {
+        Mock::given(method("POST"))
+            .and(path("/main/v1internal:retrieveUserQuotaSummary"))
+            .and(header("authorization", format!("Bearer {bearer}")))
+            .and(header("user-agent", client_name(ANTIGRAVITY_VERSION)))
+            .and(body_string(r#"{"project":"proj-1"}"#))
+            .respond_with(ResponseTemplate::new(status).set_body_json(body))
+            .expect(times)
+            .mount(&self.server)
+            .await;
+    }
+
+    /// Antigravity's server without a Gemini group in its summary.
+    async fn api_without_gemini(&self, bearer: &str) {
+        self.api(
+            "loadCodeAssist",
+            bearer,
+            200,
+            json!({ "currentTier": { "id": "standard-tier" }, "cloudaicompanionProject": "proj-1" }),
+        )
+        .await;
+        self.api(
+            "retrieveUserQuotaSummary",
+            bearer,
+            200,
+            json!({ "groups": [{ "displayName": "Claude and GPT models", "buckets": [
+                { "bucketId": "3p-weekly", "window": "weekly", "remainingFraction": 0.41 },
+                { "bucketId": "3p-5h", "window": "5h", "remainingFraction": 0.82 },
+            ]}]}),
+        )
+        .await;
+        self.api("fetchAvailableModels", bearer, 200, json!({ "models": {} })).await;
+    }
+
     async fn fetch(&self) -> AccountQuota {
         self.service.fetch("work", SLOT).await
     }
@@ -181,6 +217,96 @@ async fn reads_everything_with_a_cached_client() {
     assert_eq!(quota.lowest_gemini().unwrap().fraction, 0.55);
     let gemini = quota.gemini().unwrap();
     assert_eq!((gemini.window.as_str(), gemini.fraction), ("5h", 0.95), "the Gemini group wins");
+}
+
+#[tokio::test]
+async fn a_summary_with_the_gemini_group_needs_nothing_from_the_main_server() {
+    let rig = Rig::new().await;
+    rig.save_sign_in(None);
+    rig.cache_client(ID_A, SECRET_A);
+    rig.token_answers(ID_A, SECRET_A, 200, ok_token("at-1"), 1).await;
+    rig.healthy_api("at-1").await;
+    rig.main_summary("at-1", 200, json!({}), 0).await;
+    assert_eq!(rig.fetch().await.error, None);
+}
+
+#[tokio::test]
+async fn the_main_servers_gemini_group_fills_in_when_antigravitys_leaves_it_out() {
+    let rig = Rig::new().await;
+    rig.save_sign_in(None);
+    rig.cache_client(ID_A, SECRET_A);
+    rig.token_answers(ID_A, SECRET_A, 200, ok_token("at-1"), 1).await;
+    rig.api_without_gemini("at-1").await;
+    rig.main_summary(
+        "at-1",
+        200,
+        json!({ "groups": [{ "displayName": "Gemini Models", "buckets": [
+            { "bucketId": "gemini-weekly", "window": "weekly", "remainingFraction": 0.89 },
+            { "bucketId": "gemini-5h", "window": "5h", "remainingFraction": 0.6 },
+        ]}, { "displayName": "Claude and GPT models", "buckets": [
+            { "bucketId": "3p-weekly", "window": "weekly", "remainingFraction": 1 },
+            { "bucketId": "3p-5h", "window": "5h", "remainingFraction": 1 },
+        ]}]}),
+        1,
+    )
+    .await;
+
+    let quota = rig.fetch().await;
+    assert_eq!(quota.error, None);
+    let names: Vec<_> = quota.groups.iter().map(|g| g.name.as_str()).collect();
+    assert_eq!(names, ["Gemini Models", "Claude and GPT models"], "Google's order, no duplicate");
+    let gemini = quota.gemini_group().unwrap();
+    assert_eq!(gemini.bucket("weekly").unwrap().fraction, 0.89);
+    assert_eq!(gemini.bucket("5h").unwrap().fraction, 0.6);
+    assert_eq!(
+        quota.bucket("5h").unwrap().fraction,
+        0.82,
+        "Claude and GPT keep Antigravity's numbers"
+    );
+    assert_eq!(quota.bucket("weekly").unwrap().fraction, 0.41);
+}
+
+#[tokio::test]
+async fn a_main_server_that_fails_or_has_no_gemini_group_changes_nothing() {
+    for (status, body) in
+        [(500, json!({ "error": { "message": "down" } })), (200, json!({ "groups": [] }))]
+    {
+        let rig = Rig::new().await;
+        rig.save_sign_in(None);
+        rig.cache_client(ID_A, SECRET_A);
+        rig.token_answers(ID_A, SECRET_A, 200, ok_token("at-1"), 1).await;
+        rig.api_without_gemini("at-1").await;
+        rig.main_summary("at-1", status, body, 1).await;
+
+        let quota = rig.fetch().await;
+        assert_eq!(quota.error, None, "the Gemini group is a bonus, never a failure");
+        let names: Vec<_> = quota.groups.iter().map(|g| g.name.as_str()).collect();
+        assert_eq!(names, ["Claude and GPT models"]);
+        assert!(quota.gemini_group().is_none());
+    }
+}
+
+#[tokio::test]
+async fn without_a_main_server_the_summary_stays_as_it_came() {
+    let rig = Rig::new().await;
+    rig.save_sign_in(None);
+    rig.cache_client(ID_A, SECRET_A);
+    rig.token_answers(ID_A, SECRET_A, 200, ok_token("at-1"), 1).await;
+    rig.api_without_gemini("at-1").await;
+    rig.main_summary("at-1", 200, json!({}), 0).await;
+    let settings = QuotaSettings { gemini_base: None, ..rig.service.settings.clone() };
+    let http = settings.http_client(Arc::new(NoProxy)).unwrap();
+    let service = QuotaService::new(
+        http,
+        rig.store.clone(),
+        rig.service.antigravity.clone(),
+        rig.cache(),
+        rig.clock.clone(),
+        settings,
+    );
+    let quota = service.fetch("work", SLOT).await;
+    assert_eq!(quota.error, None);
+    assert_eq!(quota.groups.len(), 1);
 }
 
 #[tokio::test]
@@ -412,6 +538,7 @@ async fn a_network_failure_is_reported() {
     rig.save_sign_in(Some(("t", "2026-11-23T12:00:00Z")));
     let dead = QuotaSettings {
         api_base: "http://127.0.0.1:9/v1internal:".into(),
+        gemini_base: None,
         timeout: Duration::from_secs(5),
         ..QuotaSettings::default()
     };
@@ -454,6 +581,7 @@ async fn requests_go_through_the_chosen_proxy() {
         .await;
     let settings = QuotaSettings {
         api_base: "http://google.invalid/v1internal:".into(),
+        gemini_base: None,
         ..QuotaSettings::default()
     };
     let http = settings.http_client(Arc::new(Through(rig.server.uri()))).unwrap();
@@ -474,6 +602,10 @@ fn defaults_match_the_real_service() {
     let settings = QuotaSettings::default();
     assert_eq!(settings.token_url, "https://oauth2.googleapis.com/token");
     assert_eq!(settings.api_base, "https://daily-cloudcode-pa.googleapis.com/v1internal:");
+    assert_eq!(
+        settings.gemini_base.as_deref(),
+        Some("https://cloudcode-pa.googleapis.com/v1internal:")
+    );
     assert_eq!(
         settings.user_agent,
         format!(

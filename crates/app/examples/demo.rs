@@ -145,6 +145,7 @@ impl Session {
             quota_settings: quota::QuotaSettings {
                 token_url: format!("{}/token", self.api),
                 api_base: format!("{}/v1internal:", self.api),
+                gemini_base: Some(format!("{}/v1internal:", self.api)),
                 ..quota::QuotaSettings::default()
             },
             // The pretend GitHub of demo.py; an update never gets past Cancel in the shot list.
