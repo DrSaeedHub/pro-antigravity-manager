@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use kernel::KnownFolders;
+use kernel::{Folder, KnownFolders};
 
 use crate::install;
 
@@ -91,6 +91,14 @@ impl Antigravity {
     #[must_use]
     pub fn executable(&self) -> Option<PathBuf> {
         install::locate(self.folders.as_ref())
+    }
+
+    /// Where Antigravity's language server leaves its discovery files while it runs:
+    /// `%USERPROFILE%\.gemini\antigravity\daemon`.
+    #[must_use]
+    pub fn daemon_dir(&self) -> Option<PathBuf> {
+        let profile = self.folders.path(Folder::Profile).ok()?;
+        Some(profile.join(".gemini").join("antigravity").join("daemon"))
     }
 
     /// The installed Antigravity's version ("2.35.1"), from its executable.
@@ -187,6 +195,16 @@ mod tests {
         fs::create_dir_all(exe.parent().unwrap()).unwrap();
         fs::write(&exe, b"x").unwrap();
         exe
+    }
+
+    #[test]
+    fn the_language_servers_discovery_files_are_in_the_profile() {
+        let root = tempfile::tempdir().unwrap();
+        let antigravity = service(&Arc::new(FakeHost::new()), root.path());
+        assert_eq!(
+            antigravity.daemon_dir(),
+            Some(root.path().join("Profile\\.gemini\\antigravity\\daemon"))
+        );
     }
 
     #[test]

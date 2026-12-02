@@ -13,8 +13,12 @@ and the impact. Remove personal data from screenshots and logs first.
   as a whole and never changes its content or writes it to a file.
 - Access tokens live in memory only. Refresh tokens are sent only to `oauth2.googleapis.com`;
   quota requests go only to `daily-cloudcode-pa.googleapis.com` (the server Antigravity itself
-  uses) and, for the Gemini limits when that server leaves them out, to Google's main server
-  `cloudcode-pa.googleapis.com`, through the Windows proxy settings.
+  uses), through the Windows proxy settings.
+- For the Gemini limits of the account Antigravity is signed in with, the app asks Antigravity's
+  language server on `127.0.0.1`, with the CSRF token from the discovery file the server writes in
+  `%USERPROFILE%\.gemini\antigravity\daemon`. The token is sent only to that local port, never
+  logged, and the request never goes through a proxy. Only the signed-in email and the quota
+  summary are read.
 - Updates are read from this project's GitHub releases over HTTPS only. A download is used only
   if it comes from this repository, matches the size and SHA-256 in the release's `latest.json`,
   and the executable inside it starts and reports the version it was offered; the running

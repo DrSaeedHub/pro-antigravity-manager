@@ -5,8 +5,9 @@ use std::path::PathBuf;
 
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::UI::Shell::{
-    FOLDERID_Desktop, FOLDERID_LocalAppData, FOLDERID_ProgramFiles, FOLDERID_ProgramFilesX86,
-    FOLDERID_Programs, FOLDERID_Startup, KF_FLAG_DEFAULT, SHGetKnownFolderPath,
+    FOLDERID_Desktop, FOLDERID_LocalAppData, FOLDERID_Profile, FOLDERID_ProgramFiles,
+    FOLDERID_ProgramFilesX86, FOLDERID_Programs, FOLDERID_Startup, KF_FLAG_DEFAULT,
+    SHGetKnownFolderPath,
 };
 use windows::core::GUID;
 
@@ -24,6 +25,7 @@ fn folder_id(folder: Folder) -> &'static GUID {
         Folder::Desktop => &FOLDERID_Desktop,
         Folder::StartMenuPrograms => &FOLDERID_Programs,
         Folder::Startup => &FOLDERID_Startup,
+        Folder::Profile => &FOLDERID_Profile,
     }
 }
 

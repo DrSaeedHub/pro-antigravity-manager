@@ -84,14 +84,15 @@ pub fn account_view(
     view.plan = quota.plan.clone().unwrap_or_default().to_uppercase().into();
     view.claude_five_hour = limit(quota.bucket("5h"), now);
     view.claude_weekly = limit(quota.bucket("weekly"), now);
-    let gemini = quota.gemini_group();
-    view.gemini_five_hour = if let Some(bucket) = gemini.and_then(|group| group.bucket("5h")) {
-        limit(Some(bucket), now)
+    // A limit the group leaves out is not known; without the group the lowest Gemini model
+    // stands in for the 5-hour one.
+    if let Some(gemini) = quota.gemini_group() {
+        view.gemini_five_hour = limit(gemini.bucket("5h"), now);
+        view.gemini_weekly = limit(gemini.bucket("weekly"), now);
     } else {
         let model = quota.lowest_gemini();
-        gauge(model.map(|m| m.fraction), model.and_then(|m| m.reset), now)
-    };
-    view.gemini_weekly = limit(gemini.and_then(|group| group.bucket("weekly")), now);
+        view.gemini_five_hour = gauge(model.map(|m| m.fraction), model.and_then(|m| m.reset), now);
+    }
     view
 }
 
@@ -402,6 +403,16 @@ mod tests {
         assert_eq!(view.gemini_five_hour.percent, "55%", "the lowest Gemini model");
         assert!(!view.gemini_weekly.present);
         assert_eq!(view.claude_five_hour.percent, "12%");
+    }
+
+    #[test]
+    fn a_gemini_group_with_one_limit_leaves_the_other_unknown() {
+        let mut quota = sample();
+        quota.groups[0].buckets.retain(|bucket| bucket.window == "weekly");
+        let view =
+            account_view(&saved("work", None), Some(&quota), None, at("2026-11-23T10:00:00Z"));
+        assert!(!view.gemini_five_hour.present, "not a model's number under the 5-hour label");
+        assert_eq!(view.gemini_weekly.percent, "40%");
     }
 
     #[test]

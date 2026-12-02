@@ -1,4 +1,5 @@
-//! Windows known folders (`LocalAppData`, Program Files, Desktop, Start menu) behind a port.
+//! Windows known folders (the profile, `LocalAppData`, Program Files, Desktop, Start menu)
+//! behind a port.
 
 use std::fmt::Debug;
 use std::path::{Path, PathBuf};
@@ -23,17 +24,20 @@ pub enum Folder {
     StartMenuPrograms,
     /// The user's Startup folder (programs started at sign-in).
     Startup,
+    /// The user's profile folder (`%USERPROFILE%`).
+    Profile,
 }
 
 impl Folder {
     /// Every folder, in a fixed order.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::LocalAppData,
         Self::ProgramFiles,
         Self::ProgramFilesX86,
         Self::Desktop,
         Self::StartMenuPrograms,
         Self::Startup,
+        Self::Profile,
     ];
 
     /// A stable name used for logs and test folders.
@@ -46,6 +50,7 @@ impl Folder {
             Self::Desktop => "Desktop",
             Self::StartMenuPrograms => "StartMenuPrograms",
             Self::Startup => "Startup",
+            Self::Profile => "Profile",
         }
     }
 }

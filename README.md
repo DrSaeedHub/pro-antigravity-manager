@@ -107,6 +107,15 @@ signed in with right now, matched by the email in Antigravity's own credential r
 whatever the switcher did last. Every account's quota and plan are read once a minute, with the
 window open or closed to the tray.
 
+Since Antigravity 2.37 Google's quota summary carries the Claude and GPT group alone, so the Gemini
+limits are pieced together. For the account Antigravity is signed in with, both come from
+Antigravity itself (its language server on this computer). For every account, Google's per-model
+quota tells the tighter of the two, with its refill time, and keeps it current. What Antigravity
+told is remembered in `gemini-limits.json`, also after a restart or an update, and a remembered
+limit whose refill time passes counts as full again. Only an account that was used but never open in
+Antigravity since this version shows "—" for its other Gemini limit, until it is next opened there;
+an account whose Gemini models are untouched shows both at 100%.
+
 <div align="center">
 <img src="docs/screenshots/02-card-active.png" alt="The active account's card" width="588">
 <br>
@@ -306,6 +315,7 @@ The first start has nothing to show, and says what to do next:
 | `%LOCALAPPDATA%\AntigravityAccountSwitcher\AntigravityAccountSwitcher.exe` | The installed copy (installer, or **Install on this PC**) |
 | `%LOCALAPPDATA%\AntigravityAccountSwitcher\settings.json` | Settings |
 | `%LOCALAPPDATA%\AntigravityAccountSwitcher\oauth-client.bin` | Antigravity's sign-in client, encrypted with DPAPI for your Windows user |
+| `%LOCALAPPDATA%\AntigravityAccountSwitcher\gemini-limits.json` | Each account's Gemini limits as last known (its email, percentages and refill times), so a restart does not forget them |
 | `%LOCALAPPDATA%\AntigravityAccountSwitcher\logs\app.log` | A diagnostic log, moved to `app.1.log` at start once it passes 1 MiB |
 | Next to the running executable, for a moment | `…download.zip` and `…new.exe` during an update, `….exe.<time>.old` until the next start |
 | `%LOCALAPPDATA%\AntigravityAccountSwitcher\updates` | An installer waiting to run after an update, until the next start |
@@ -318,12 +328,14 @@ The first start has nothing to show, and says what to do next:
 using the installed-app sign-in client that ships inside Antigravity: the switcher finds it by
 scanning Antigravity's language server and caches it, because Google issues it to Antigravity, not
 to this tool. Quota comes from `daily-cloudcode-pa.googleapis.com`, the server Antigravity itself
-uses (`loadCodeAssist`, `retrieveUserQuotaSummary`, `fetchAvailableModels`). When that server's
-quota summary leaves out the Gemini group, as it has since Antigravity 2.37, the Gemini limits come
-from Google's main server, `cloudcode-pa.googleapis.com` (`retrieveUserQuotaSummary`, the Gemini
-group only), as they do in Antigravity. The requests name the installed Antigravity's version, such
-as `antigravity/2.37.0 windows/amd64`, followed by `antigravity-account-switcher/<version>`: Google
-sends the Gemini group only to recent Antigravity versions. Each request may take 25 seconds, and a refused access token is renewed and retried once. Updates come from
+uses (`loadCodeAssist`, `retrieveUserQuotaSummary`, `fetchAvailableModels`). The requests name the
+installed Antigravity's version, such as `antigravity/2.37.0 windows/amd64`, followed by
+`antigravity-account-switcher/<version>`. Each request may take 25 seconds, and a refused access
+token is renewed and retried once. When Google's quota summary leaves out the Gemini group, the app
+also asks Antigravity's language server on `127.0.0.1`, found through the discovery files it leaves
+in `%USERPROFILE%\.gemini\antigravity\daemon` while it runs (`GetUserStatus` for the signed-in
+email, `RetrieveUserQuotaSummary` for its Gemini limits), at most every 30 seconds and never through a
+proxy. Updates come from
 `github.com/DrSaeedHub/pro-antigravity-manager/releases` (and the GitHub download host it redirects
 to), over HTTPS only. Everything goes through the Windows proxy settings: the manual proxy and its
 bypass list, a PAC script, or automatic detection, remembered per host for 5 minutes. Nothing else

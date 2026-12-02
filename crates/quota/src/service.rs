@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -15,8 +16,10 @@ use vault::{CredentialStore, SignIn, SignInError};
 
 use crate::client::{ClientCache, ClientCredentials, Discovered, scan};
 use crate::error::QuotaError;
+use crate::local::LocalServer;
+use crate::memory::GeminiMemory;
 use crate::model::{AccountQuota, QuotaGroup};
-use crate::parse;
+use crate::{gemini, parse};
 
 /// The Antigravity version the quota calls name when the installed one is older or unknown.
 /// Google sends the Gemini models' limits only to Antigravity 2.30 and later.
@@ -62,11 +65,14 @@ pub struct QuotaSettings {
     /// The Cloud Code API, ending with `v1internal:`. Antigravity's own server, whose numbers
     /// follow what Antigravity uses.
     pub api_base: String,
-    /// Where the Gemini models' limits come from when `api_base` leaves them out of its quota
-    /// summary: Google's main server. Since Antigravity 2.37 the `daily` server answers the summary
-    /// with the Claude and GPT group alone, and Antigravity itself shows the main server's Gemini
-    /// group beside it.
-    pub gemini_base: Option<String>,
+    /// The folder where Antigravity's language server leaves its discovery files
+    /// (`%USERPROFILE%\.geminintigravity\daemon`). The Gemini limits of the account Antigravity
+    /// is signed in with are read from that server when Google's summary leaves them out; `None`
+    /// never asks it.
+    pub antigravity_daemon: Option<PathBuf>,
+    /// The file where each account's Gemini limits are kept between runs; `None` keeps them for
+    /// one run only.
+    pub gemini_memory: Option<PathBuf>,
     /// The `User-Agent` header (see [`client_name`]).
     pub user_agent: String,
     /// The limit for each HTTP request.
@@ -84,7 +90,8 @@ impl Default for QuotaSettings {
         Self {
             token_url: "https://oauth2.googleapis.com/token".into(),
             api_base: "https://daily-cloudcode-pa.googleapis.com/v1internal:".into(),
-            gemini_base: Some("https://cloudcode-pa.googleapis.com/v1internal:".into()),
+            antigravity_daemon: None,
+            gemini_memory: None,
             user_agent: client_name(ANTIGRAVITY_VERSION),
             timeout: Duration::from_secs(25),
             token_margin: SignedDuration::from_mins(2),
@@ -190,6 +197,8 @@ pub struct QuotaService {
     settings: QuotaSettings,
     tokens: Mutex<HashMap<String, CachedToken>>,
     client: tokio::sync::Mutex<ClientState>,
+    local: LocalServer,
+    gemini: GeminiMemory,
 }
 
 impl QuotaService {
@@ -209,6 +218,8 @@ impl QuotaService {
             antigravity,
             cache,
             clock,
+            local: LocalServer::new(settings.antigravity_daemon.clone()),
+            gemini: GeminiMemory::new(settings.gemini_memory.clone()),
             settings,
             tokens: Mutex::new(HashMap::new()),
             client: tokio::sync::Mutex::new(ClientState::default()),
@@ -253,25 +264,32 @@ impl QuotaService {
             Err(QuotaError::Api { status, .. }) => tracing::info!(status, "no quota summary"),
             Err(error) => return Err(error),
         }
-        if !quota.groups.iter().any(QuotaGroup::is_gemini)
-            && let Some(base) = &self.settings.gemini_base
-        {
-            match self.call_at(base, "retrieveUserQuotaSummary", &body, &refresh, &mut stored).await
-            {
-                // Only its Gemini group: the other groups keep the numbers of `api_base`. Google
-                // lists the Gemini group first.
-                Ok(summary) => {
-                    let gemini = parse::summary(&summary).into_iter().filter(QuotaGroup::is_gemini);
-                    quota.groups.splice(0..0, gemini);
-                }
-                Err(error) => {
-                    tracing::info!(code = error.code(), %error, "no Gemini limits from the main server");
-                }
-            }
+        let models = self.call("fetchAvailableModels", &body, &refresh, &mut stored).await?;
+        quota.models = parse::models(&models);
+        if !quota.groups.iter().any(QuotaGroup::is_gemini) {
+            self.piece_gemini_together(quota, &models).await;
         }
-        quota.models =
-            parse::models(&self.call("fetchAvailableModels", &body, &refresh, &mut stored).await?);
         Ok(())
+    }
+
+    /// Since Antigravity 2.37 the summary has no Gemini group: it is pieced together from what
+    /// Antigravity's language server knows (for the account it is signed in with), what was
+    /// pieced together before (kept between runs), and the Gemini models' quota (see
+    /// [`gemini`]). Google lists the Gemini group first.
+    async fn piece_gemini_together(&self, quota: &mut AccountQuota, models: &Value) {
+        let email = quota.email.as_deref();
+        let local = self.local.read(quota.fetched_at).await;
+        let antigravity = local.as_ref().and_then(|local| local.gemini_of(email));
+        let remembered = self.gemini.get(&quota.account, email);
+        let pieced = gemini::piece_together(
+            &[antigravity, remembered.as_ref()],
+            parse::gemini_tightest(models),
+            quota.fetched_at,
+        );
+        if let Some(group) = pieced {
+            self.gemini.remember(&quota.account, email, &group);
+            quota.groups.insert(0, group);
+        }
     }
 
     async fn call(
@@ -281,22 +299,11 @@ impl QuotaService {
         refresh: &Secret,
         stored: &mut StoredAccess,
     ) -> Result<Value, QuotaError> {
-        self.call_at(&self.settings.api_base, method, body, refresh, stored).await
-    }
-
-    async fn call_at(
-        &self,
-        base: &str,
-        method: &str,
-        body: &str,
-        refresh: &Secret,
-        stored: &mut StoredAccess,
-    ) -> Result<Value, QuotaError> {
         for attempt in 0..2 {
             let token = self.access_token(refresh, stored, attempt > 0).await?;
             let response = self
                 .http
-                .post(format!("{base}{method}"))
+                .post(format!("{}{method}", self.settings.api_base))
                 .bearer_auth(token.expose())
                 .header(CONTENT_TYPE, "application/json")
                 .header(ACCEPT, "application/json")

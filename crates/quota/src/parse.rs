@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use kernel::json;
 use serde_json::Value;
 
+use crate::gemini::Tightest;
 use crate::model::{ModelQuota, QuotaBucket, QuotaGroup};
 
 /// What `loadCodeAssist` says about the account.
@@ -58,27 +59,74 @@ fn window_rank(window: &str) -> u8 {
 /// (Google omits zero values). Buckets are sorted shortest window first.
 #[must_use]
 pub fn summary(response: &Value) -> Vec<QuotaGroup> {
-    json::items(response, "groups")
+    json::items(response, "groups").iter().map(group).collect()
+}
+
+/// Reads one group of a quota summary (see [`summary`]).
+#[must_use]
+pub fn group(node: &Value) -> QuotaGroup {
+    let mut buckets: Vec<QuotaBucket> = json::items(node, "buckets")
         .iter()
-        .map(|group| {
-            let mut buckets: Vec<QuotaBucket> = json::items(group, "buckets")
-                .iter()
-                .map(|bucket| QuotaBucket {
-                    id: json::text(bucket, "bucketId").unwrap_or_default(),
-                    name: json::text(bucket, "displayName").unwrap_or_default(),
-                    window: json::text(bucket, "window").unwrap_or_default(),
-                    fraction: json::number(bucket, "remainingFraction").unwrap_or(0.0),
-                    reset: json::time(bucket, "resetTime"),
-                })
-                .collect();
-            buckets.sort_by_key(|bucket| window_rank(&bucket.window));
-            QuotaGroup {
-                name: json::text(group, "displayName").unwrap_or_default(),
-                description: json::text(group, "description").unwrap_or_default(),
-                buckets,
-            }
+        .map(|bucket| QuotaBucket {
+            id: json::text(bucket, "bucketId").unwrap_or_default(),
+            name: json::text(bucket, "displayName").unwrap_or_default(),
+            window: json::text(bucket, "window").unwrap_or_default(),
+            fraction: json::number(bucket, "remainingFraction").unwrap_or(0.0),
+            reset: json::time(bucket, "resetTime"),
         })
-        .collect()
+        .collect();
+    buckets.sort_by_key(|bucket| window_rank(&bucket.window));
+    QuotaGroup {
+        name: json::text(node, "displayName").unwrap_or_default(),
+        description: json::text(node, "description").unwrap_or_default(),
+        buckets,
+    }
+}
+
+/// `group` in the shape of a quota summary's group, which [`group`] reads back.
+#[must_use]
+pub fn group_json(group: &QuotaGroup) -> Value {
+    let buckets: Vec<Value> = group
+        .buckets
+        .iter()
+        .map(|bucket| {
+            serde_json::json!({
+                "bucketId": bucket.id,
+                "displayName": bucket.name,
+                "window": bucket.window,
+                "remainingFraction": bucket.fraction,
+                "resetTime": bucket.reset.map(|reset| reset.to_string()),
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "displayName": group.name,
+        "description": group.description,
+        "buckets": buckets,
+    })
+}
+
+/// Reads the Gemini models' quota from a `fetchAvailableModels` response: the one with the least
+/// left (Gemini models share one group, so they all say the same), hidden models included. `None`
+/// without a Gemini model that has quota.
+#[must_use]
+pub fn gemini_tightest(response: &Value) -> Option<Tightest> {
+    let Some(Value::Object(entries)) = json::get(response, "models") else { return None };
+    entries
+        .iter()
+        .filter(|(id, model)| {
+            id.to_ascii_lowercase().starts_with("gemini") && !json::flag(model, "isInternal")
+        })
+        .filter_map(|(_, model)| json::get(model, "quotaInfo"))
+        .map(|quota| Tightest {
+            fraction: json::number(quota, "remainingFraction").unwrap_or(0.0),
+            reset: json::time(quota, "resetTime"),
+        })
+        // On a tie, one that tells its reset time.
+        .reduce(|lowest, next| {
+            let tied_with_reset = lowest.reset.is_none() && next.fraction <= lowest.fraction;
+            if next.fraction < lowest.fraction || tied_with_reset { next } else { lowest }
+        })
 }
 
 fn model_order(response: &Value) -> Vec<String> {
@@ -223,6 +271,31 @@ mod tests {
     }
 
     #[test]
+    fn a_group_written_as_json_reads_back_the_same() {
+        let group = QuotaGroup {
+            name: "Gemini Models".into(),
+            description: "Gemini 4".into(),
+            buckets: vec![
+                QuotaBucket {
+                    id: "gemini-5h".into(),
+                    name: "Five Hour Limit Remaining".into(),
+                    window: "5h".into(),
+                    fraction: 0.524_4,
+                    reset: Some("2026-12-02T18:49:47Z".parse().unwrap()),
+                },
+                QuotaBucket {
+                    id: "gemini-weekly".into(),
+                    name: "Weekly Limit Remaining".into(),
+                    window: "weekly".into(),
+                    fraction: 1.0,
+                    reset: None,
+                },
+            ],
+        };
+        assert_eq!(super::group(&group_json(&group)), group);
+    }
+
+    #[test]
     fn models_follow_antigravitys_order_and_merge_display_names() {
         let response = json!({
             "agentModelSorts": [{ "groups": [{ "modelIds": ["gemini-3-pro", "claude-4", 7] }] }],
@@ -266,6 +339,44 @@ mod tests {
         });
         let parsed = models(&response);
         assert_eq!(parsed.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["c", "b"]);
+    }
+
+    #[test]
+    fn the_gemini_models_quota_is_the_lowest_of_any_gemini_model() {
+        let response = json!({
+            "models": {
+                "claude-opus": { "displayName": "Claude", "quotaInfo": { "remainingFraction": 0.1 } },
+                "gemini-3-flash": {
+                    "displayName": "Gemini 3 Flash",
+                    "quotaInfo": { "remainingFraction": 0.63, "resetTime": "2026-12-02T18:49:47Z" },
+                },
+                "gemini-4-hydrogen-sonar": {
+                    "quotaInfo": { "remainingFraction": 0.61, "resetTime": "2026-12-02T18:49:48Z" },
+                },
+                "Gemini-tie": { "quotaInfo": { "remainingFraction": 0.61 } },
+                "gemini-internal": { "isInternal": true, "quotaInfo": {} },
+                "gemini-no-quota": { "displayName": "No quota" },
+            },
+        });
+        assert_eq!(
+            gemini_tightest(&response),
+            Some(Tightest { fraction: 0.61, reset: Some("2026-12-02T18:49:48Z".parse().unwrap()) })
+        );
+        let reset_later = json!({
+            "models": {
+                "gemini-a": { "quotaInfo": { "remainingFraction": 0.5 } },
+                "gemini-b": { "quotaInfo": { "remainingFraction": 0.5, "resetTime": "2026-12-02T18:00:00Z" } },
+            },
+        });
+        assert_eq!(
+            gemini_tightest(&reset_later).unwrap().reset,
+            Some("2026-12-02T18:00:00Z".parse().unwrap()),
+            "a tie keeps the one with a reset time"
+        );
+        let empty = json!({ "models": { "gemini-x": { "quotaInfo": {} } } });
+        assert_eq!(gemini_tightest(&empty), Some(Tightest { fraction: 0.0, reset: None }));
+        assert_eq!(gemini_tightest(&json!({ "models": { "claude": { "quotaInfo": {} } } })), None);
+        assert_eq!(gemini_tightest(&json!({ "models": [] })), None);
     }
 
     #[test]

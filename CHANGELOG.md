@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.3.2
+
+- The Gemini limits match Antigravity again. In 1.3.1 they came from Google's main server, which
+  answers as if nothing had been used, so cards showed 100% while Antigravity showed, say, 66% and
+  91%. That server is no longer asked. Now:
+  - for the account Antigravity is signed in with, both Gemini limits come from Antigravity itself,
+    read from its language server on this computer;
+  - for every account, Google's per-model quota (which Antigravity's server still sends) gives the
+    tighter of the two Gemini limits with its refill time, a few minutes fresher than Antigravity's
+    own summary;
+  - what was learnt is kept in `gemini-limits.json`, so a card keeps both numbers after Antigravity
+    moves to another account, and after the app restarts or updates; a limit whose refill time
+    passes shows full again.
+- A Gemini limit that is not known shows "—" instead of borrowing a model's number under the
+  5-hour label.
+
 ## 1.3.1
 
 - The Gemini limits are back. Since Antigravity 2.37, the server the app reads quota from

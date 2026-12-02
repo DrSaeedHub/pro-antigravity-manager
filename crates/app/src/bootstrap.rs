@@ -85,7 +85,11 @@ pub fn build(parts: Parts) -> Result<Services, BootError> {
     // Google shapes the quota answer by the Antigravity version the calls name.
     let installed = antigravity.version();
     tracing::info!(version = installed.as_deref().unwrap_or("unknown"), "Antigravity version");
-    let quota_settings = parts.quota_settings.for_antigravity(installed.as_deref());
+    let mut quota_settings = parts.quota_settings.for_antigravity(installed.as_deref());
+    // Antigravity knows the Gemini limits of the account it is signed in with; they are kept
+    // between runs.
+    quota_settings.antigravity_daemon = antigravity.daemon_dir();
+    quota_settings.gemini_memory = Some(desktop.data_dir()?.join("gemini-limits.json"));
     let cache = ClientCache::new(
         desktop.data_dir()?.join("oauth-client.bin"),
         parts.secret_box,
@@ -162,7 +166,6 @@ pub fn preview_parts(root: &std::path::Path) -> Parts {
         quota_settings: QuotaSettings {
             token_url: "http://127.0.0.1:9/token".into(),
             api_base: "http://127.0.0.1:9/v1internal:".into(),
-            gemini_base: None,
             ..QuotaSettings::default()
         },
         update_settings: UpdateSettings {
