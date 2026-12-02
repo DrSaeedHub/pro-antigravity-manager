@@ -9,7 +9,7 @@ Sign-ins stay in Windows Credential Manager; the only traffic is Google's own qu
 When the account in use runs dry, it moves you to the one with the most left, and never from 2% to 1%.
 
 [![release](https://img.shields.io/github/v/release/DrSaeedHub/pro-antigravity-manager?style=flat-square&color=6366f1&label=release)](https://github.com/DrSaeedHub/pro-antigravity-manager/releases)
-[![downloads](https://img.shields.io/github/downloads/DrSaeedHub/pro-antigravity-manager/total?style=flat-square&color=22c55e&label=downloads)](https://github.com/DrSaeedHub/pro-antigravity-manager/releases)
+[![downloads](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FDrSaeedHub%2Fpro-antigravity-manager%2Fbadges%2Fdownloads.json&style=flat-square)](https://github.com/DrSaeedHub/pro-antigravity-manager/releases)
 [![ci](https://img.shields.io/github/actions/workflow/status/DrSaeedHub/pro-antigravity-manager/ci.yml?branch=master&style=flat-square&label=gate)](https://github.com/DrSaeedHub/pro-antigravity-manager/actions/workflows/ci.yml)
 [![license](https://img.shields.io/badge/license-MIT-334155?style=flat-square)](LICENSE)
 ![platform](https://img.shields.io/badge/platform-windows%2010%20%C2%B7%2011%20%C2%B7%20x64-334155?style=flat-square)
